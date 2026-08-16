@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Railway Maintenance Dashboard</title>
+    <link rel="stylesheet" href="index.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+</head>
+<body>
+    <header class="navbar">
+        <div class="logo">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18"/><path d="M12 10v10"/></svg>
+            <span>Caspian Railway AI</span>
+        </div>
+        <div class="status-indicator">
+            <span class="dot live"></span> System Live
+        </div>
+    </header>
+
+    <main class="dashboard">
+        <section class="summary-cards">
+            <div class="card glass">
+                <h3>Total Coaches</h3>
+                <div class="value" id="val-total">--</div>
+                <div class="subtext">Active Fleet</div>
+            </div>
+            <div class="card glass">
+                <h3>Operational</h3>
+                <div class="value success" id="val-operational">--</div>
+                <div class="subtext">Currently running</div>
+            </div>
+            <div class="card glass">
+                <h3>Requires Maintenance</h3>
+                <div class="value warning" id="val-maintenance">--</div>
+                <div class="subtext">Next 30 days</div>
+            </div>
+            <div class="card glass">
+                <h3>High Risk</h3>
+                <div class="value danger" id="val-high-risk">--</div>
+                <div class="subtext">Immediate attention</div>
+            </div>
+        </section>
+
+        <section class="details">
+            <div class="panel glass">
+                <h2>Recent High/Critical Alerts</h2>
+                <div class="alert-list" id="alert-list">
+                    <div class="loading">Loading alerts...</div>
+                </div>
+            </div>
+        </section>
+        <section class="actions">
+            <div class="panel glass">
+                <h2>Request Maintenance</h2>
+                <form id="maintenance-form" class="maintenance-form">
+                    <div class="form-group">
+                        <label for="coach_id">Coach ID</label>
+                        <input type="text" id="coach_id" placeholder="e.g. coach-001" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="requested_by">Requested By</label>
+                        <input type="text" id="requested_by" placeholder="Your Name" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="notes">Notes</label>
+                        <textarea id="notes" placeholder="Reason for maintenance..."></textarea>
+                    </div>
+                    <button type="submit" class="btn-primary">Submit Request</button>
+                    <div id="form-message" class="form-message"></div>
+                </form>
+            </div>
+        </section>
+    </main>
+
+    <script>
+        async function fetchSummary() {
+            try {
+                const res = await fetch('/analytics/summary');
+                const data = await res.json();
+                document.getElementById('val-total').innerText = data.total_coaches;
+                document.getElementById('val-operational').innerText = data.operational;
+                document.getElementById('val-maintenance').innerText = data.requiring_maintenance;
+                document.getElementById('val-high-risk').innerText = data.high_risk + data.critical_risk;
+            } catch (err) {
+                console.error('Failed to fetch summary:', err);
+            }
+        }
+
+        async function fetchAlerts() {
+            try {
+                const res = await fetch('/maintenance/high-risk');
+                const data = await res.json();
+                const list = document.getElementById('alert-list');
+                list.innerHTML = '';
+                if (data.length === 0) {
+                    list.innerHTML = '<div class="empty-state">No high-risk alerts at this time.</div>';
+                    return;
+                }
+                
+                // Show only top 10 recent
+                data.slice(0, 10).forEach(alert => {
+                    const el = document.createElement('div');
+                    el.className = 'alert-item ' + (alert.level.toLowerCase());
+                    el.innerHTML = `
+                        <div class="alert-icon">
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+                        </div>
+                        <div class="alert-content">
+                            <div class="alert-title">Coach ${alert.coach_id} - ${alert.level}</div>
+                            <div class="alert-message">${alert.message}</div>
+                        </div>
+                        <div class="alert-time">
+                            ${new Date(alert.created_at).toLocaleString()}
+                        </div>
+                    `;
+                    list.appendChild(el);
+                });
+            } catch (err) {
+                console.error('Failed to fetch alerts:', err);
+                document.getElementById('alert-list').innerHTML = '<div class="empty-state">Failed to load alerts.</div>';
+            }
+        }
+
+        document.getElementById('maintenance-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const msgEl = document.getElementById('form-message');
+            msgEl.innerText = 'Submitting...';
+            msgEl.className = 'form-message';
+            
+            const payload = {
+                coach_id: document.getElementById('coach_id').value,
+                requested_by: document.getElementById('requested_by').value,
+                notes: document.getElementById('notes').value
+            };
+
+            try {
+                const res = await fetch('/maintenance/request', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data.notification_attempted) {
+                        if (data.notification_status === 'success') {
+                            // Build per-channel status message
+                            const channels = data.notification_channels || {};
+                            let chMsg = '';
+                            if (channels.telegram) {
+                                chMsg += channels.telegram.status ? ' 📨 Telegram ✓' : ' 📨 Telegram ✗';
+                            }
+                            if (channels.email) {
+                                chMsg += channels.email.status ? ' ✉️ Email ✓' : ' ✉️ Email ✗';
+                            }
+                            msgEl.innerText = '✅ Request submitted! Notification delivered via Caspian.' + chMsg;
+                            msgEl.classList.add('success');
+                        } else {
+                            const channels = data.notification_channels || {};
+                            let chMsg = '';
+                            if (channels.telegram) {
+                                chMsg += ' Telegram: ' + (channels.telegram.status ? '✓' : '✗ (' + (channels.telegram.error || 'error') + ')');
+                            }
+                            if (channels.email) {
+                                chMsg += ' Email: ' + (channels.email.status ? '✓' : '✗ (' + (channels.email.error || 'error') + ')');
+                            }
+                            msgEl.innerText = '⚠️ Request submitted, but notification was not delivered to any channel.' + chMsg;
+                            msgEl.classList.add('warning');
+                        }
+                    } else {
+                        msgEl.innerText = 'Maintenance request submitted successfully!';
+                        msgEl.classList.add('success');
+                    }
+                    e.target.reset();
+                } else {
+                    const errData = await res.json();
+                    msgEl.innerText = 'Error: ' + (errData.detail || 'Failed to submit');
+                    msgEl.classList.add('error');
+                }
+            } catch (err) {
+                console.error('Failed to submit maintenance request:', err);
+                msgEl.innerText = 'Network error. Please try again.';
+                msgEl.classList.add('error');
+            }
+        });
+
+        // Auto-refresh every 30 seconds
+        fetchSummary();
+        fetchAlerts();
+        setInterval(fetchSummary, 30000);
+        setInterval(fetchAlerts, 30000);
+    </script>
+</body>
+</html>
